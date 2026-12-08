@@ -1,0 +1,54 @@
+services:
+  l80-bench:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: l80-bench:latest
+    container_name: l80-bench
+    restart: unless-stopped
+    # No published ports: this is a benchmark CLI, not a service.
+    # It reaches the inference stack (radiance etc.) over the bridge network;
+    # pass --endpoint per run. Add "network_mode: host" only if you need
+    # localhost endpoints or L80 dashboard access from the LAN.
+    stdin_open: true
+    tty: true
+    environment:
+      # Only needed to publish results to launch80.com (L80 publish):
+      # L80_TOKEN: "L80_xxx_yyy"
+      # Point at a local inference server, e.g. radiance:
+      # BETTERBENCH_ENDPOINT: "http://192.168.2.2:8078/v1"
+      # (or pass --endpoint on the command line — recommended)
+      BETTERBENCH_NO_UPDATE_CHECK: "1"
+    volumes:
+      # Benchmark artifacts (runs, reports, qualitybench state) — persistent.
+      - ./results:/results
+      # L80 config / tokens.
+      - ./config:/root/.config/L80
+      # QualityBench code tasks (humaneval/mbpp/lcb) run inside nested
+      # containers via docker; mount the socket only if you need them.
+      # Trusted-network risk: nested containers escape to the host docker daemon.
+      # - /var/run/docker.sock:/var/run/docker.sock
+    working_dir: /results
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2g
+    # Keep the container alive for `docker exec`/`compose run` style use;
+    # interactive runs go through the l80-shell service or `compose run`.
+    command: ["sleep", "infinity"]
+
+  # Ad-hoc shell: docker compose run --rm l80-shell
+  l80-shell:
+    image: l80-bench:latest
+    container_name: l80-shell
+    profiles: [shell]
+    stdin_open: true
+    tty: true
+    entrypoint: /bin/bash
+    environment:
+      BETTERBENCH_NO_UPDATE_CHECK: "1"
+    volumes:
+      - ./results:/results
+      - ./config:/root/.config/L80
+    working_dir: /results

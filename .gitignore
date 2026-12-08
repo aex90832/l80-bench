@@ -1,0 +1,14 @@
+# Benchmark artifacts — never commit run results
+results/*
+!results/.gitkeep
+
+# L80 config / tokens — may contain secrets
+config/*
+!config/.gitkeep
+
+# Update-script backups
+*.bak
+
+# OS / editor cruft
+.DS_Store
+*.swp
