@@ -40,6 +40,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # `rocm-smi-lib` alone ships only the librocm_smi64 shared library, not the
 # binary); rocminfo 6.1.2-2; pciutils. Guard warns at build time but does not
 # fail: absence only degrades the report, it doesn't break benchmarks.
+#
+# rocm-smi resolves GPU names by reading /usr/share/misc/pci.ids (with
+# /usr/share/hwdata and /usr/share/pci.ids as fallbacks). Debian's hwdata
+# snapshot predates recent GPUs, so e.g. the R9700 (1002:7551) is unknown and
+# rocm-smi falls back to printing the raw device ID — BetterBench then reports
+# "2 × 0x7551" instead of the product name. Fix: at build time, merge the
+# missing entries from the upstream pciids database into the local pci.ids
+# (scripts/merge-pciids.py; idempotent, validated against trixie's hwdata).
+# Run-time is network-free; the merge only affects name resolution.
+COPY scripts/merge-pciids.py /tmp/merge-pciids.py
+RUN set -eux; \
+    ids=/usr/share/misc/pci.ids; \
+    [ -f "$ids" ] || ids=/usr/share/hwdata/pci.ids; \
+    curl -fsSL https://raw.githubusercontent.com/pciutils/pciids/master/pci.ids -o /tmp/pci.ids.upstream; \
+    python3 /tmp/merge-pciids.py "$ids" /tmp/pci.ids.upstream; \
+    rm -f /tmp/pci.ids.upstream /tmp/merge-pciids.py
 RUN rocm-smi --version || echo "WARN: rocm-smi not functional at build time — GPU reporting needs /dev/kfd+GPU passthrough at run time"
 
 # --- uv (pinned) -------------------------------------------------------------

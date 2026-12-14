@@ -229,12 +229,18 @@ in reports (missing tools or device nodes only degrade the report; they never
 fail a benchmark run).
 
 > [!NOTE]
-> On some rocm-smi builds the product name column falls back to the raw PCI
-> device ID — e.g. `2 × 0x7551` for two AMD AI PRO R9700 (RDNA4/gfx1201) cards.
-> The count and the IDs are correct; the marketing name just isn't resolved by
-> that rocm-smi version. Map it by hand when reading reports, or pass an
-> explicit `--note server_gpu="2× AMD AI PRO R9700"` so the report header is
-> unambiguous.
+> **GPU names come from `pci.ids`, not rocm-smi.** rocm-smi has no built-in
+> name table — it resolves the "Card Series" name by looking the PCI ID up in
+> `/usr/share/misc/pci.ids` (Debian's `hwdata` package). When the ID is missing
+> from that database it falls back to the raw ID, and BetterBench reports e.g.
+> `2 × 0x7551` instead of `2 × Navi 48 [Radeon AI PRO R9700]`. Debian's hwdata
+> snapshot predates recent GPUs (the R9700 / `1002:7551` is absent even from
+> current sid), which is why this happens on fresh distro packages.
+> **This image fixes it at build time:** `scripts/merge-pciids.py` merges the
+> missing entries from the upstream [pciids](https://github.com/pciutils/pciids)
+> database into the image's `pci.ids` (idempotent; verified against trixie's
+> hwdata 0.394). Names resolve at run time with no network access. If you rebuild
+> on a base whose hwdata already knows your GPU, the merge is a no-op.
 
 ## QualityBench code tasks
 
@@ -287,7 +293,7 @@ with quick runs.
 | GitHub API rate limit during update | Set `GH_TOKEN` |
 | `--apply` build fails after pins rewritten | Pins are already updated; fix the Dockerfile, rebuild, or restore `versions.env.bak` |
 | `WARN: rocm-smi not functional` at build | The binary installed but can't talk to a GPU in the build container — expected without passthrough; verify with `rocm-smi --showproductname --csv` in a run container that has `devices:`/`group_add:` |
-| GPU shows as `0x7551`-style IDs instead of a name | rocm-smi product-name fallback on that build — IDs are correct; see [GPU reporting](#gpu-reporting) |
+| GPU shows as `0x7551`-style IDs instead of a name | The ID is missing from the image's `pci.ids` (rocm-smi's name source) — rebuild to re-run the upstream pciids merge, or check [GPU reporting](#gpu-reporting) |
 
 ## License
 
