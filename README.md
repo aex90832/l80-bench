@@ -18,8 +18,11 @@ compose app on a homelab NAS or any Docker host.
 | **BetterBench** | Performance benchmark — throughput, latency, TTFT against an endpoint |
 | **QualityBench** | Quality benchmark — accuracy tasks (gsm8k, ifeval, code tasks, …) with paired-delta comparison between runs |
 
-Base image: `debian:trixie-slim` + [uv](https://docs.astral.sh/uv/) + Python 3.12.
+Base image: `debian:trixie-slim` + [uv](https://docs.astral.sh/uv/) (pinned) + Python 3.12.
 All benchmark artifacts are written under `/results` (bind-mount it to keep them).
+The image also carries GPU telemetry tools (`rocm-smi`, `rocminfo`, `pciutils`)
+so BetterBench ≥ v26.12.1.1 can capture host hardware in its reports — see
+[GPU reporting](#gpu-reporting).
 
 ## Repository layout
 
@@ -68,7 +71,7 @@ see [Networking](#networking)):
 docker compose run --rm l80-bench L80 betterbench \
   --endpoint http://<host>:<port>/v1 \
   --model <model-id> \
-  --note engine=vllm --note tp=2
+  --note server_gpu=amd --note quant=<quant> --note engine=vllm --note tp=2
 
 # Quality (QualityBench) — one-time setup first
 docker compose run --rm l80-bench L80 qualitybench setup
@@ -107,6 +110,16 @@ tool combination that L80 release was built and tested with.
 Corollary: **a newer upstream tool tag alone is never a reason to rebuild.**
 Only a new L80-CLI release moves the pins. (If you really want a newer tool
 for one run, L80 supports runtime overrides — see below.)
+
+### Deliberate exceptions
+
+`BB_REF`/`BB_TAG` currently sit **deliberately ahead** of L80 v1.4.1's manifest
+pin (v0.6.1): bumped to **v26.12.1.1** for the report redesign + host hardware
+capture. Compatibility was verified before bumping — `RESULTS_SCHEMA` is
+unchanged (=2), so results.json stays parseable by L80 v1.4.1's renderer, and
+the manifest's `min_version` 0.6.1 is satisfied. If a future bump changes the
+results schema, wait for an L80 release that pins it (or force per-run via
+`L80_BETTERBENCH`). The full rationale lives in `versions.env` comments.
 
 ## Updating
 
@@ -185,6 +198,44 @@ the bridge cannot reach it via the host's LAN IP. Use host networking:
 
 …then point `--endpoint` at `http://127.0.0.1:<port>/v1`.
 
+## GPU reporting
+
+BetterBench ≥ v26.12.1.1 captures host hardware (CPU, RAM, GPU) at run time and
+embeds it in the report header. For AMD GPUs the capture shells out to
+`rocm-smi` (plus `nvidia-smi`/`lspci` fallbacks), so the image ships
+`rocm-smi`, `rocminfo` and `pciutils` in its base layer.
+
+To make the GPU visible to benchmarks, the container needs the AMD device
+nodes and group access — in the compose app:
+
+```yaml
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    group_add:
+      - video
+      - render
+```
+
+Verify passthrough inside the container:
+
+```bash
+docker compose run --rm l80-bench rocm-smi --showproductname --csv
+```
+
+This should print one row per GPU. If it errors or prints nothing, the device
+nodes/GIDs aren't reaching the container — fix that before trusting GPU fields
+in reports (missing tools or device nodes only degrade the report; they never
+fail a benchmark run).
+
+> [!NOTE]
+> On some rocm-smi builds the product name column falls back to the raw PCI
+> device ID — e.g. `2 × 0x7551` for two AMD AI PRO R9700 (RDNA4/gfx1201) cards.
+> The count and the IDs are correct; the marketing name just isn't resolved by
+> that rocm-smi version. Map it by hand when reading reports, or pass an
+> explicit `--note server_gpu="2× AMD AI PRO R9700"` so the report header is
+> unambiguous.
+
 ## QualityBench code tasks
 
 QualityBench's code tasks (humaneval, mbpp, lcb) execute model-generated code
@@ -235,6 +286,8 @@ with quick runs.
 | Connection refused/timeout to endpoint | Bridge can't reach a localhost-only server — use `network_mode: host` |
 | GitHub API rate limit during update | Set `GH_TOKEN` |
 | `--apply` build fails after pins rewritten | Pins are already updated; fix the Dockerfile, rebuild, or restore `versions.env.bak` |
+| `WARN: rocm-smi not functional` at build | The binary installed but can't talk to a GPU in the build container — expected without passthrough; verify with `rocm-smi --showproductname --csv` in a run container that has `devices:`/`group_add:` |
+| GPU shows as `0x7551`-style IDs instead of a name | rocm-smi product-name fallback on that build — IDs are correct; see [GPU reporting](#gpu-reporting) |
 
 ## License
 
