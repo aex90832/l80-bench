@@ -27,13 +27,29 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
         bash \
         python3 \
+        rocm-smi \
+        rocminfo \
+        pciutils \
     && rm -rf /var/lib/apt/lists/*
+
+# --- GPU telemetry tools -------------------------------------------------------
+# BetterBench's gpu_info() shells out to rocm-smi / nvidia-smi / lspci to fill
+# the report's GPU fields; without these binaries the report silently shows no
+# GPU info. Package names verified against Debian trixie repos: the CLI lives
+# in binary package `rocm-smi` (source rocm-smi-lib 6.1.2-1 — the lib package
+# `rocm-smi-lib` alone ships only the librocm_smi64 shared library, not the
+# binary); rocminfo 6.1.2-2; pciutils. Guard warns at build time but does not
+# fail: absence only degrades the report, it doesn't break benchmarks.
+RUN rocm-smi --version || echo "WARN: rocm-smi not functional at build time — GPU reporting needs /dev/kfd+GPU passthrough at run time"
 
 # --- uv (pinned) -------------------------------------------------------------
 # The installer defaults to ~/.local/bin and only PATH-patches via shell
 # profiles, which don't apply to later build layers — pin the install dir
 # to /usr/local/bin (already on PATH) so `uv` is found by every RUN below.
-ARG UV_VERSION=0.5.11
+# Bumped 0.5.11 -> 0.13.15 (2026-12-13): installer URL scheme unchanged
+# (https://astral.sh/uv/<version>/install.sh); verified both pinned tools
+# still build with Python 3.12 under this uv before bumping.
+ARG UV_VERSION=0.13.15
 RUN curl -LsSf https://astral.sh/uv/${UV_VERSION}/install.sh | \
         env UV_INSTALL_DIR=/usr/local/bin INSTALLER_NO_MODIFY_PATH=1 sh
 ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python \
